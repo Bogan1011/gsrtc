@@ -86,6 +86,46 @@ SIDE_MARKERS = (3.88, 5.95, 9.06, 10.20)   # metres from front; same list in ble
 FRONT_H = REAR_H = 1536
 FUEL_M = 3.55                       # fuel flap, metres from front (between two pillars)
 
+# ---- v7 layout, matched to the reference photo (same values in blender/build_bus_body.py) ----
+HW = 2.55 / 2
+DOOR = (2.80, 3.62)                 # passenger door (left side), just behind the front wheel
+SCREEN_Z = (1.60, 2.92)             # windscreen opening; destination board above it
+POD = [(0.58, 1.02), (0.66, 1.13), (0.80, 1.19), (1.00, 1.21), (1.14, 1.18), (1.20, 1.08), (1.20, 0.90),
+       (1.13, 0.82), (0.98, 0.79), (0.80, 0.80), (0.68, 0.86)]
+HATCHES = [(3.85, 4.95), (5.05, 6.15), (6.25, 7.02), (8.55, 9.55), (9.65, 10.65)]   # luggage lockers
+ORANGE_Z = (1.235, 1.285)           # straight orange line along both sides
+
+
+def _even(a, b, n, gap=PILLAR):
+    w = (b - a - gap * (n - 1)) / n
+    return [(a + i * (w + gap), a + i * (w + gap) + w) for i in range(n)]
+
+
+def window_spans(door_side):
+    if door_side:
+        return [(0.30, 2.70)] + _even(3.72, BODY_LEN - 0.35, 7)
+    return [(0.30, 1.20)] + _even(1.32, BODY_LEN - 0.35, 8)
+
+
+def window_gaps(door_side):
+    sp = window_spans(door_side)
+    return [(0.0, sp[0][0])] + [(a[1], b[0]) for a, b in zip(sp[:-1], sp[1:])] + [(sp[-1][1], BODY_LEN)]
+
+
+def smooth_curve(ctrl, n=24):
+    """Catmull-Rom through (m, z) control points -> dense (m, z) list."""
+    pts = [ctrl[0]] + list(ctrl) + [ctrl[-1]]
+    out = []
+    for i in range(1, len(pts) - 2):
+        p0, p1, p2, p3 = pts[i - 1], pts[i], pts[i + 1], pts[i + 2]
+        for k in range(n):
+            t = k / n
+            t2, t3 = t * t, t * t * t
+            out.append(tuple(0.5 * ((2 * p1[j]) + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2
+                                    + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3) for j in range(2)))
+    out.append(ctrl[-1])
+    return out
+
 
 def F(name, size):
     for p in (FONTS / name, Path("/usr/share/fonts/truetype/dejavu") / name):
@@ -237,47 +277,74 @@ def draw_side(door_side: bool, rng) -> Side:
     c, zy, yx, w = s.c, s.zy, s.yx, s.W
     # roof edge / rain gutter band
     c.rectangle([0, 0, w, zy(3.24)], fill=BLUE_DARK)
-    # window band shows through the pillar gaps
+    # window band shows through the gaps between the window frames
     c.rectangle([0, zy(WIN_Z1), w, zy(WIN_Z0)], fill=GLASS)
     s.sp.rectangle([0, zy(WIN_Z1), w, zy(WIN_Z0)], fill=SP_GLASS)
-    for m in PILLARS:
-        box = [yx(m - PILLAR / 2), zy(WIN_Z1), yx(m + PILLAR / 2), zy(WIN_Z0)]
+    for a_, b_ in window_gaps(door_side):
+        box = [yx(a_), zy(WIN_Z1), yx(b_), zy(WIN_Z0)]
         c.rectangle(box, fill=RUBBER)
         s.sp.rectangle(box, fill=SP_RUBBER)
+    if not door_side:                                   # deeper driver's window
+        a_, b_ = window_spans(False)[0]
+        c.rectangle([yx(a_), zy(WIN_Z0), yx(b_), zy(WIN_Z0 - 0.25)], fill=GLASS)
     # slight recess along the window openings -> soft shadow under the glass line
     s.h.line([(0, zy(WIN_Z0) + 3), (w, zy(WIN_Z0) + 3)], fill=105, width=6)
     s.h.line([(0, zy(WIN_Z1) - 3), (w, zy(WIN_Z1) - 3)], fill=105, width=6)
 
-    top_or, top_wh = wave_pts(s, 1.02, 1.82), wave_pts(s, 0.96, 1.74)
-    bot_wh, bot_nv = wave_pts(s, 0.62, 1.12), wave_pts(s, 0.55, 1.02)
-    c.polygon(top_or + bot_wh[::-1], fill=ORANGE)
-    c.polygon(top_wh + bot_wh[::-1], fill=WHITE)
-    c.polygon(bot_wh + bot_nv[::-1], fill=NAVY)
-    s.sp.polygon(top_or + bot_nv[::-1], fill=SP_VINYL)
-    for pts in (top_or, top_wh, bot_wh, bot_nv):        # masked paint edge ridge
-        s.h.line(pts, fill=137, width=3)
-    # white sill stripe + rubber skirt
-    box = [0, zy(SILL + 0.06), w, zy(SILL + 0.02)]
-    c.rectangle(box, fill=WHITE)
-    s.sp.rectangle(box, fill=SP_VINYL)
-    s.h.rectangle(box, outline=137, width=2)
+    # GSRTC sweep (from the photo): white rises behind the front wheel to a crest just behind
+    # the door and fills the lower rear; a navy swoosh with a thin white edge runs inside it;
+    # one straight orange line runs the full length.
+    def poly_m(pts):
+        return [(yx(m), zy(z)) for m, z in pts]
+    white_top = smooth_curve([(2.70, 0.40), (3.15, 0.95), (3.70, 1.45), (4.30, 1.76), (5.00, 1.86),
+                              (6.00, 1.82), (7.60, 1.70), (BODY_LEN + 0.05, 1.60)])
+    white = poly_m(white_top + [(BODY_LEN + 0.05, 0.40), (2.70, 0.40)])
+    c.polygon(white, fill=WHITE)
+    s.sp.polygon(white, fill=SP_VINYL)
+    navy_top = smooth_curve([(2.25, 0.40), (2.80, 0.85), (3.35, 1.30), (3.90, 1.60), (4.60, 1.68),
+                             (5.80, 1.62), (7.50, 1.52), (BODY_LEN + 0.05, 1.46)])
+    edge = [(m, z + 0.035) for m, z in navy_top]
+    navy_bot = [(m + 0.05, z - 0.11) for m, z in navy_top]
+    c.polygon(poly_m(edge + navy_top[::-1]), fill=WHITE)
+    c.polygon(poly_m(navy_top + navy_bot[::-1]), fill=NAVY)
+    s.sp.polygon(poly_m(edge + navy_bot[::-1]), fill=SP_VINYL)
+    for pts in (white_top, navy_top, navy_bot):         # masked paint edge ridge
+        s.h.line(poly_m(pts), fill=137, width=3)
+    obox = [0, zy(ORANGE_Z[1]), w, zy(ORANGE_Z[0])]
+    c.rectangle(obox, fill=ORANGE)
+    s.sp.rectangle(obox, fill=SP_VINYL)
+    s.h.rectangle(obox, outline=137, width=2)
+    # rubber skirt
     c.rectangle([0, zy(0.47), w, s.H], fill=RUBBER)
     s.sp.rectangle([0, zy(0.47), w, s.H], fill=SP_RUBBER)
 
     # each body panel has a slightly different tone (panels replaced/resprayed at depot)
-    xb = [0.0] + PILLARS + [BODY_LEN]
+    xb = [0.0] + [(a_ + b_) / 2 for a_, b_ in window_gaps(door_side)[1:-1]] + [BODY_LEN]
     for z0, z1 in ((0.48, 0.95), (0.95, SILL), (WIN_Z1, 3.24)):
         for a, b in zip(xb[:-1], xb[1:]):
             s.t.rectangle([yx(a), zy(z1), yx(b), zy(z0)], fill=int(128 + rng.integers(-5, 6)))
 
-    # body panel seams & rivet rows (what makes it read as a real coach-built bus)
+    # body panel seams & rivet rows (above the orange line; lockers below have their own outlines)
     s.seam_h(SILL)
-    s.seam_h(0.95, rivets=False)
     s.seam_h(0.48)
     s.seam_h(3.18, rivets=False)
-    for m in PILLARS:
-        s.seam_v(m, 0.48, SILL)
+    for a_, b_ in window_gaps(door_side)[1:-1]:
+        m = (a_ + b_) / 2
+        if door_side and DOOR[0] - 0.2 < m < DOOR[1] + 0.2:
+            continue
+        s.seam_v(m, ORANGE_Z[1] + 0.03, SILL)
         s.seam_v(m, WIN_Z1, 3.18, rivets=False)
+    # luggage lockers under the orange line: panel gap, recessed handle, lock
+    for a_, b_ in HATCHES:
+        box = [yx(a_), zy(1.17), yx(b_), zy(0.52)]
+        s.sm.rectangle(box, outline=255, width=3)
+        s.h.rectangle(box, outline=70, width=7)
+        hx = (box[0] + box[2]) // 2
+        hb = [hx - 60, zy(0.70), hx + 60, zy(0.65)]
+        c.rounded_rectangle(hb, radius=8, fill=(150, 154, 160))
+        s.h.rounded_rectangle(hb, radius=8, fill=92)
+        s.h.ellipse([hx + 90, zy(0.68) - 9, hx + 108, zy(0.68) + 9], fill=175)
+        c.ellipse([hx + 90, zy(0.68) - 9, hx + 108, zy(0.68) + 9], fill=(160, 164, 170))
 
     # side reflectors (amber) along the skirt
     for m in SIDE_MARKERS:                              # same positions as the 3D marker lamps
@@ -286,26 +353,13 @@ def draw_side(door_side: bool, rng) -> Side:
         s.h.rounded_rectangle(box, radius=6, fill=190)
         s.sp.rounded_rectangle(box, radius=6, fill=SP_REFL)
 
-    # retro-reflective conspicuity tape (yellow on the sides), segmented, stops at arches/door
-    m = 0.15
-    while m + 0.45 < BODY_LEN - 0.1:
-        mc = m + 0.225
-        if all(abs(mc - ax) > 0.8 for ax in AXLES_FROM_FRONT) and not (door_side and m < 1.30):
-            box = [yx(m), zy(0.535), yx(m + 0.45), zy(0.50)]
-            c.rectangle(box, fill=TAPE_YELLOW)
-            s.sp.rectangle(box, fill=SP_TAPE)
-            s.h.rectangle(box, fill=135)
-            prism(c, box, (226, 168, 0))
-        m += 0.6
-
     if door_side:
         # passenger door panel (geometry adds the glass and steps)
-        x0, x1 = yx(0.25), yx(1.20)
-        c.rectangle([x0, zy(WIN_Z1 - 0.05), x1, zy(0.40)], outline=RUBBER, width=10)
-        c.line([((x0 + x1) // 2, zy(WIN_Z1 - 0.05)), ((x0 + x1) // 2, zy(0.40))], fill=RUBBER, width=8)
-        s.h.rectangle([x0, zy(WIN_Z1 - 0.05), x1, zy(0.40)], outline=40, width=14)
-        s.sp.rectangle([x0, zy(WIN_Z1 - 0.05), x1, zy(0.40)], outline=SP_RUBBER, width=10)
-        s.t.rectangle([x0, zy(WIN_Z1 - 0.05), x1, zy(0.40)], fill=int(128 + rng.integers(-6, 7)))
+        x0, x1 = yx(DOOR[0]), yx(DOOR[1])
+        c.rectangle([x0, zy(WIN_Z1 - 0.02), x1, zy(0.42)], outline=RUBBER, width=10)
+        s.h.rectangle([x0, zy(WIN_Z1 - 0.02), x1, zy(0.42)], outline=40, width=14)
+        s.sp.rectangle([x0, zy(WIN_Z1 - 0.02), x1, zy(0.42)], outline=SP_RUBBER, width=10)
+        s.t.rectangle([x0, zy(WIN_Z1 - 0.02), x1, zy(0.42)], fill=int(128 + rng.integers(-6, 7)))
     else:
         # fuel filler flap behind the front axle (inside one panel), with hinge and press-latch
         fx = yx(FUEL_M)
@@ -339,23 +393,19 @@ def side_text(im, hg, sp, front_at_left: bool, door_side: bool):
         d.text(xy, text, fill=fill, **kw)
         dh.text(xy, text, fill=134, **kw)          # painted letters stand a hair proud
 
-    m_text = 1.55 if door_side else 0.85
-    txt((X(m_text), zy(1.62)), "GSRTC", F("DejaVuSans-Bold.ttf", 170), WHITE, near)
-    txt((X(m_text), zy(1.58)), "વિશ્વામિત્રી  ડીલક્સ એક્સપ્રેસ", GUJ(92), WHITE, far, guj=True)
-    txt((X(9.7), zy(1.98)), "ગુજરાત એસ.ટી.", GUJ(64), WHITE, far, guj=True)
-    # registration painted on the body side
-    txt((X(m_text), zy(1.12)), REG, F("DejaVuSansCondensed-Bold.ttf", 46), WHITE, near)
+    # "GSRTC" under the first window, just above the orange line (as on the real bus)
+    txt((X(0.85), zy(1.45)), "GSRTC", F("DejaVuSans-Bold.ttf", 150), WHITE, near)
 
     if door_side:
-        txt((X(9.55), zy(0.95)), SEATS, GUJ(36), WHITE, far, guj=True)
-        txt((X(9.55), zy(0.82)), DEPOT, GUJ(36), WHITE, far, guj=True)
+        pass
     else:
         # fuel label above the flap
         mc = FUEL_M + 60 / (w / BODY_LEN)
         txt((X(mc), zy(1.035)), "ડીઝલ", GUJ(30), NAVY, "ms", guj=True)
         txt((X(mc), zy(0.94)), "DIESEL", F("DejaVuSansCondensed-Bold.ttf", 26), NAVY, "ms")
         # emergency-exit window plate under pane 5
-        cx = X(WIN_Y0 + 4 * (PANE + PILLAR) + PANE / 2)
+        a_, b_ = window_spans(False)[5]
+        cx = X((a_ + b_) / 2)
         box = [cx - 170, zy(1.88), cx + 170, zy(1.66)]
         d.rounded_rectangle(box, radius=10, fill=RED)
         dh.rounded_rectangle(box, radius=10, fill=134)
@@ -417,58 +467,52 @@ def front_panel():
         if height is not None:
             hd.rounded_rectangle(box, radius=radius, outline=height, width=8)
 
-    # destination board: white glass box with Gujarati text, as on the real bus
-    area([40, zy(3.31), w - 40, zy(3.07)], RUBBER, SP_RUBBER)
-    area([56, zy(3.30) + 6, w - 56, zy(3.08) - 6], (250, 250, 246), SP_BOARD)
-    yb = (zy(3.31) + zy(3.07)) // 2
-    gtext(c, (150, yb - 26), "એસ.ટી.", 40, RED, "mm")
-    gtext(c, (150, yb + 26), "ગુજરાત", 44, RED, "mm")
-    gtext(c, (w // 2 - 10, yb + 4), "વિશ્વામિત્રી", 104, (30, 40, 170), "mm")
-    gtext(c, (w - 165, yb - 24), "ડીલક્સ", 44, RED, "mm")
-    gtext(c, (w - 165, yb + 26), "એક્સપ્રેસ", 42, RED, "mm")
-    # windscreen recess with rubber gasket
-    area([30, zy(3.06), w - 30, zy(1.60)], GLASS, SP_GLASS, height=85)
-    c.rectangle([30, zy(3.06), w - 30, zy(1.60)], outline=RUBBER, width=14)
-    sp.rectangle([30, zy(3.06), w - 30, zy(1.60)], outline=SP_RUBBER, width=14)
+    X = lambda x: int((x + HW) / (2 * HW) * w)          # metres (bus +X at image right) -> px
+    # one black frame around destination board + windscreen
+    area([18, zy(3.24), w - 18, zy(SCREEN_Z[0] - 0.04)], RUBBER, SP_RUBBER, radius=46, height=85)
+    # destination board: white, Gujarati text as on the real bus
+    area([64, zy(3.20), w - 64, zy(2.955)], (250, 250, 246), SP_BOARD)
+    yb = (zy(3.20) + zy(2.955)) // 2
+    gtext(c, (175, yb - 26), "એસ.ટી.", 40, RED, "mm")
+    gtext(c, (175, yb + 24), "ગુજરાત", 46, RED, "mm")
+    gtext(c, (w // 2, yb + 4), "વિશ્વામિત્રી", 112, (40, 36, 150), "mm")
+    gtext(c, (w - 185, yb - 24), "ડીલક્સ", 44, RED, "mm")
+    gtext(c, (w - 185, yb + 26), "એક્સપ્રેસ", 42, RED, "mm")
+    # windscreen recess
+    area([40, zy(SCREEN_Z[1]), w - 40, zy(SCREEN_Z[0])], GLASS, SP_GLASS)
     # FRP front mask meets the side panels at both corners
     for x in (24, w - 24):
         hd.line([(x, zy(3.32)), (x, zy(0.77))], fill=80, width=6)
-    # black cowl under the screen with drain slots (wiper park area)
-    area([0, zy(1.60), w, zy(1.56)], (20, 21, 24), 45)
-    hd.rectangle([0, zy(1.60), w, zy(1.56)], fill=118)
-    for x in range(60, w - 60, 26):
-        c.line([(x, zy(1.595)), (x, zy(1.565))], fill=(8, 8, 10), width=6)
-        hd.line([(x, zy(1.595)), (x, zy(1.565))], fill=88, width=6)
-    # stripes under windscreen
-    area([0, zy(1.56), w, zy(1.46)], WHITE, SP_VINYL)
-    area([0, zy(1.46), w, zy(1.39)], ORANGE, SP_VINYL)
-    for z in (1.56, 1.39):
-        hd.line([(0, zy(z)), (w, zy(z))], fill=137, width=3)
-    # lower mask seam (FRP moulding: no rivets on the front)
-    hd.line([(0, zy(1.33)), (w, zy(1.33))], fill=70, width=7)
-    # maker lettering between seam and grille
-    yl = (zy(1.33) + zy(1.26)) // 2
-    f = F("DejaVuSans-Bold.ttf", 30)
+    # maker lettering (silver on blue) and the air slot under it
+    yl = zy(1.45)
+    f = F("DejaVuSans-Bold.ttf", 44)
     c.text((w // 2 + 2, yl + 2), "ASHOK LEYLAND", font=f, fill=(10, 30, 80), anchor="mm")
-    c.text((w // 2, yl), "ASHOK LEYLAND", font=f, fill=ALU, anchor="mm")
+    c.text((w // 2, yl), "ASHOK LEYLAND", font=f, fill=(222, 226, 232), anchor="mm")
     hd.text((w // 2, yl), "ASHOK LEYLAND", font=f, fill=175, anchor="mm")
     sp.text((w // 2, yl), "ASHOK LEYLAND", font=f, fill=SP_METAL, anchor="mm")
-    # grille recess (3D slats come from geometry) with wire mesh behind
-    gbox = [int(w * 0.30), zy(1.26), int(w * 0.70), zy(0.84)]
-    area(gbox, (16, 17, 20), SP_RECESS, radius=24, height=50)
-    mesh_fill(col, hgt, gbox, 18)
-    # headlamp recesses where the 3D lamp clusters sit, in moulded surrounds
-    for x0 in (50, w - 350):
-        area([x0, zy(1.20), x0 + 300, zy(0.86)], (28, 30, 34), SP_RECESS, radius=34, height=60)
-        lamp_bezel(c, hd, sp, [x0, zy(1.20), x0 + 300, zy(0.86)], 34)
-    # white conspicuity tape above the bumper
-    for x in range(36, w - 120, 150):
-        box = [x, zy(0.805), x + 110, zy(0.775)]
-        c.rectangle(box, fill=TAPE_WHITE)
-        sp.rectangle(box, fill=SP_TAPE)
-        hd.rectangle(box, fill=135)
-        prism(c, box, (205, 210, 214))
-    area([0, zy(0.76), w, h], RUBBER, SP_RUBBER)
+    area([X(-0.55), zy(1.335), X(0.55), zy(1.285)], (14, 15, 18), SP_RECESS, radius=14, height=60)
+    # teardrop headlamp pods (black gloss); the 3D pods + lamps sit on top of these
+    for sign in (-1, 1):
+        pts = [(X(sign * x), zy(z)) for x, z in POD]
+        c.polygon(pts, fill=(12, 12, 14))
+        sp.polygon(pts, fill=SP_METAL)
+        hd.polygon(pts, fill=150)
+    # round centre badge recess
+    cx, cz, r = w // 2, zy(0.99), int(0.085 * w / (2 * HW))
+    c.ellipse([cx - r, cz - r, cx + r, cz + r], fill=(30, 32, 36))
+    # lower black grille band
+    area([X(-0.78), zy(0.80), X(0.78), zy(0.71)], (16, 17, 20), SP_RECESS, radius=18, height=55)
+    mesh_fill(col, hgt, [X(-0.78), zy(0.80), X(0.78), zy(0.71)], 14, step=18)
+    # bumper face (the 3D bumper samples this area): fog-lamp recesses, plate, white lip
+    for sign in (-1, 1):
+        xa, xb = sorted((X(sign * 0.73), X(sign * 0.99)))
+        area([xa, zy(0.585), xb, zy(0.485)], (16, 17, 20), SP_RECESS, radius=24, height=60)
+    pl = [X(-0.26), zy(0.575), X(0.26), zy(0.465)]
+    c.rectangle(pl, fill=PLATE_YELLOW, outline=(20, 20, 20), width=3)
+    sp.rectangle(pl, fill=SP_VINYL)
+    c.text(((pl[0] + pl[2]) // 2, (pl[1] + pl[3]) // 2), REG,
+           font=F("DejaVuSansCondensed-Bold.ttf", 40), fill=(15, 15, 15), anchor="mm")
+    area([0, zy(0.41), w, zy(0.36)], (226, 232, 240), SP_VINYL)   # light lip along the bottom
 
     a = np.asarray(wrap_shade(vgrad(col, 1.05, 0.92)), np.float32).copy()
     # soft reflection band across the destination-board glass
@@ -727,7 +771,7 @@ def weather(a_in, h_in, sp_in, seed=3):
         for ax in AXLES_FROM_FRONT:                       # spray behind / around wheels
             dd = np.sqrt(((xs[None, :] - ax - 0.25) / 1.3) ** 2 + ((zrow[:, None] - 0.5) / 0.9) ** 2)
             mask[sl] = np.maximum(mask[sl], np.clip(1 - dd, 0, 1) * 0.6)
-        for m in PILLARS:                                 # runoff under window corners
+        for m in [(a_ + b_) / 2 for a_, b_ in window_gaps(top == 0)[1:-1]]:   # runoff under window corners
             x = int((m if top == 0 else BODY_LEN - m) / BODY_LEN * W)
             zz = np.clip((SILL - zrow) / 0.7, 0, 1)
             band = np.exp(-((np.arange(W) - x) / 18.0) ** 2)

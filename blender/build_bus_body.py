@@ -60,6 +60,37 @@ WIN_Y0, WIN_Y1, N_PANES, PILLAR = 1.35, BODY_LEN - 0.35, 9, 0.12
 PANE = (WIN_Y1 - WIN_Y0 - PILLAR * (N_PANES - 1)) / N_PANES
 SIDE_MARKERS = (3.88, 5.95, 9.06, 10.20)   # metres from front; same list in tools/make_livery.py
 
+# ---- v7 layout, matched to the reference photo (same values in tools/make_livery.py) ----
+FRONT_R = 0.30            # plan-view radius of the front corners (windscreen wraps into them)
+TOP_R = 0.20              # roof-edge radius (rounded dome over the windscreen)
+DOOR = (2.80, 3.62)       # passenger door, metres from front, left side, just behind the front wheel
+SCREEN_Z = (1.60, 2.92)   # windscreen opening; destination board sits above it, same black frame
+# headlamp pod outline (x, z) for the +X side; mirrored for -X
+POD = [(0.58, 1.02), (0.66, 1.13), (0.80, 1.19), (1.00, 1.21), (1.14, 1.18), (1.20, 1.08), (1.20, 0.90),
+       (1.13, 0.82), (0.98, 0.79), (0.80, 0.80), (0.68, 0.86)]
+
+
+def _even(a, b, n, gap=PILLAR):
+    w = (b - a - gap * (n - 1)) / n
+    return [(a + i * (w + gap), a + i * (w + gap) + w) for i in range(n)]
+
+
+def window_spans(door_side):
+    """Side window openings (metres from front). Door side: one wide window over the front
+    wheel, the door, then 7 windows. Driver side: driver's window, then 8 windows."""
+    if door_side:
+        return [(0.30, 2.70)] + _even(3.72, BODY_LEN - 0.35, 7)
+    return [(0.30, 1.20)] + _even(1.32, BODY_LEN - 0.35, 8)
+
+
+def surf_y(x, z):
+    """Front surface y at lateral x and height z (raked front, rounded corners)."""
+    y = front_y(z)
+    dx = abs(x) - (HW - FRONT_R)
+    if dx > 0:
+        y += FRONT_R - math.sqrt(max(FRONT_R ** 2 - min(dx, FRONT_R) ** 2, 0.0))
+    return y
+
 A = 4096.0
 def px(x0, y0, x1, y1):
     return (x0 / A, 1 - y1 / A, x1 / A, 1 - y0 / A)
@@ -287,8 +318,14 @@ def build_body(c, M):
                                     (HW, Y_REAR, Z1), (-HW, Y_REAR, Z1)]]
     for f in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]:
         bm.faces.new([v[i] for i in f])
-    edges = [e for e in bm.edges if not all(abs(p.co.z - Z0) < 1e-4 for p in e.verts)]
-    bmesh.ops.bevel(bm, geom=edges, offset=0.13, segments=5, profile=0.5, affect="EDGES")
+    # 1) round the two front vertical corners (plan view), 2) round the roof edges + rear corners
+    fv = [e for e in bm.edges if {round(p.co.z, 3) for p in e.verts} == {round(Z0, 3), round(Z1, 3)}
+          and all(p.co.y < Y_FRONT + RAKE + 1e-3 for p in e.verts)]
+    bmesh.ops.bevel(bm, geom=fv, offset=FRONT_R, segments=10, profile=0.5, affect="EDGES")
+    top = [e for e in bm.edges if all(p.co.z > Z1 - 1e-4 for p in e.verts)]
+    rv = [e for e in bm.edges if {round(p.co.z, 3) for p in e.verts} == {round(Z0, 3), round(Z1, 3)}
+          and all(p.co.y > Y_REAR - 1e-3 for p in e.verts)]
+    bmesh.ops.bevel(bm, geom=top + rv, offset=TOP_R, segments=6, profile=0.5, affect="EDGES")
     # extra cuts so the crown/tumblehome can bend the surfaces
     for x in (-0.9, -0.45, 0.0, 0.45, 0.9):
         g = bm.verts[:] + bm.edges[:] + bm.faces[:]
@@ -305,14 +342,21 @@ def build_body(c, M):
         if p.co.z > SILL:
             p.co.x *= 1 - TUMBLE * (p.co.z - SILL) / (Z1 - SILL)
         if p.co.z > Z1 - 1e-3:
-            p.co.z += CROWN * max(0.0, 1 - (p.co.x / (HW - 0.13)) ** 2)
+            p.co.z += CROWN * max(0.0, 1 - (p.co.x / (HW - TOP_R)) ** 2)
     for f in bm.faces:
         f.material_index = 0
     body = to_obj("bus_body", bm, c, [M["paint"], M["interior"], M["rubber"]])
 
     # hollow it out (interior visible through windows)
     bm = bmesh.new()
-    box(bm, (-HW + 0.06, Y_FRONT + RAKE + 0.10, FLOOR_Z), (HW - 0.06, Y_REAR - 0.08, Z1 - 0.10), mat=0)
+    # front wall follows the raked front (0.20 m thick), so the windscreen opens into the cabin
+    hz0, hz1, hx = FLOOR_Z, Z1 - 0.12, HW - 0.06
+    hv = [bm.verts.new(p) for p in [(-hx, front_y(hz0) + 0.20, hz0), (hx, front_y(hz0) + 0.20, hz0),
+                                     (hx, Y_REAR - 0.08, hz0), (-hx, Y_REAR - 0.08, hz0),
+                                     (-hx, front_y(hz1) + 0.20, hz1), (hx, front_y(hz1) + 0.20, hz1),
+                                     (hx, Y_REAR - 0.08, hz1), (-hx, Y_REAR - 0.08, hz1)]]
+    for f in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]:
+        bm.faces.new([hv[i] for i in f])
     cut = to_obj("hollow", bm, c, [M["interior"]])
     boolean(body, cut)
 
@@ -320,17 +364,26 @@ def build_body(c, M):
     bm = bmesh.new()
     for side in (-1, 1):
         xa, xb = (HW - 0.25, HW + 0.1) if side > 0 else (-HW - 0.1, -HW + 0.25)
-        for i in range(N_PANES):
-            a = Y_FRONT + WIN_Y0 + i * (PANE + PILLAR)
-            box(bm, (xa, a, WIN_Z0), (xb, a + PANE, WIN_Z1))
-    box(bm, (-HW - 0.1, Y_FRONT + 0.30, WIN_Z0 - 0.25), (-HW + 0.25, Y_FRONT + 1.15, WIN_Z1))    # driver window
-    for a, b in ((0.32, 0.70), (0.76, 1.13)):                                                     # door glass
-        box(bm, (HW - 0.25, Y_FRONT + a, 1.28), (HW + 0.1, Y_FRONT + b, WIN_Z1 - 0.1))
-    xm = HW - 0.17
-    for xa, xb in ((-xm, -0.035), (0.035, xm)):                                                    # windscreen
-        box(bm, (xa, Y_FRONT - 0.3, 1.62), (xb, Y_FRONT + 0.6, 3.04))
+        for k, (a, b) in enumerate(window_spans(side > 0)):
+            z0 = WIN_Z0 - 0.25 if (side < 0 and k == 0) else WIN_Z0       # deeper driver's window
+            box(bm, (xa, Y_FRONT + a, z0), (xb, Y_FRONT + b, WIN_Z1))
+    box(bm, (HW - 0.25, Y_FRONT + DOOR[0] + 0.05, 1.90), (HW + 0.1, Y_FRONT + DOOR[1] - 0.05, WIN_Z1 - 0.03))  # door glass
     box(bm, (-HW + 0.36, Y_REAR - 0.3, 2.20), (HW - 0.36, Y_REAR + 0.2, 3.00))                     # rear window
     cut = to_obj("windows", bm, c, [M["rubber"]])
+    boolean(body, cut)
+
+    # one wide windscreen, raked, wrapping into the rounded corners (own cut: it overlaps the
+    # first side-window cutter, and overlapping cutters in one boolean break the result)
+    bm = bmesh.new()
+    xm = HW - 0.07
+    za, zb = SCREEN_Z
+    vs = [bm.verts.new(p) for p in [(-xm, front_y(za) - 0.3, za), (xm, front_y(za) - 0.3, za),
+                                     (xm, front_y(za) + 0.32, za), (-xm, front_y(za) + 0.32, za),
+                                     (-xm, front_y(zb) - 0.3, zb), (xm, front_y(zb) - 0.3, zb),
+                                     (xm, front_y(zb) + 0.32, zb), (-xm, front_y(zb) + 0.32, zb)]]
+    for f in [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]:
+        bm.faces.new([vs[i] for i in f])
+    cut = to_obj("windscreen", bm, c, [M["rubber"]])
     boolean(body, cut)
 
     # wheel arches
@@ -377,49 +430,58 @@ def uv_body(ob):
 
 # ================================================================== glass & frames
 def build_glazing(c, M):
-    g = bmesh.new()      # glass
-    f = bmesh.new()      # aluminium frames
+    g = bmesh.new()      # glass: material 0 = windscreen (clear), 1 = side/door glass (dark tint)
+    f = bmesh.new()      # black window frames + guard bars
+
+    def bar(side, ya, yb, za, zb, out=0.004, depth=0.035):
+        xa = side * (xs(za) - depth)
+        xb = side * (xs(zb) + out)
+        box(f, (min(xa, xb), ya, za), (max(xa, xb), yb, zb))
+
     for side in (-1, 1):
-        for i in range(N_PANES):
-            a = Y_FRONT + WIN_Y0 + i * (PANE + PILLAR)
-            b = a + PANE
-            x0, x1 = side * (xs(WIN_Z0) - 0.03), side * (xs(WIN_Z1) - 0.03)
-            pts = [(x0, a, WIN_Z0), (x0, b, WIN_Z0), (x1, b, WIN_Z1), (x1, a, WIN_Z1)]
-            quad(g, pts if side > 0 else pts[::-1])
-            # sliding-window aluminium: outer ring + centre stile + top fixed louvre bar
-            xo0, xo1 = side * xs(WIN_Z0), side * xs(WIN_Z1)
-            def bar(ya, yb, za, zb):
-                xa = side * (xs(za) - 0.035)
-                xb = side * (xs(zb) + 0.004)
-                box(f, (min(xa, xb), ya, za), (max(xa, xb), yb, zb))
-            t = 0.028
-            bar(a, b, WIN_Z0, WIN_Z0 + t)
-            bar(a, b, WIN_Z1 - t, WIN_Z1)
-            bar(a, a + t, WIN_Z0, WIN_Z1)
-            bar(b - t, b, WIN_Z0, WIN_Z1)
-            m = (a + b) / 2
-            bar(m - 0.012, m + 0.012, WIN_Z0, WIN_Z1)
-            bar(a, b, WIN_Z1 - 0.26, WIN_Z1 - 0.24)
-    # driver window
-    x0 = -(xs(WIN_Z0) - 0.03)
-    quad(g, [(x0, Y_FRONT + 1.15, WIN_Z0 - 0.25), (x0, Y_FRONT + 0.30, WIN_Z0 - 0.25),
-             (-(xs(WIN_Z1) - 0.03), Y_FRONT + 0.30, WIN_Z1), (-(xs(WIN_Z1) - 0.03), Y_FRONT + 1.15, WIN_Z1)])
-    # door leaves glass + grab rails
-    for a, b in ((0.32, 0.70), (0.76, 1.13)):
-        xg = xs(2.0) - 0.03
-        quad(g, [(xg, Y_FRONT + a, 1.28), (xg, Y_FRONT + b, 1.28), (xg, Y_FRONT + b, WIN_Z1 - 0.1),
-                 (xg, Y_FRONT + a, WIN_Z1 - 0.1)])
-    # split windscreen (raked)
-    xm = HW - 0.17
-    for xa, xb in ((-xm, -0.035), (0.035, xm)):
-        quad(g, [(xa, front_y(1.62) + 0.03, 1.62), (xb, front_y(1.62) + 0.03, 1.62),
-                 (xb, front_y(3.04) + 0.03, 3.04), (xa, front_y(3.04) + 0.03, 3.04)])
-    # destination board cover glass (slightly proud of the board)
-    quad(g, [(-HW + 0.12, front_y(3.08) - 0.012, 3.08), (HW - 0.12, front_y(3.08) - 0.012, 3.08),
-             (HW - 0.12, front_y(3.30) - 0.012, 3.30), (-HW + 0.12, front_y(3.30) - 0.012, 3.30)])
+        for k, (a0, b0) in enumerate(window_spans(side > 0)):
+            a, b = Y_FRONT + a0, Y_FRONT + b0
+            z0 = WIN_Z0 - 0.25 if (side < 0 and k == 0) else WIN_Z0
+            x0, x1 = side * (xs(z0) - 0.03), side * (xs(WIN_Z1) - 0.03)
+            pts = [(x0, a, z0), (x0, b, z0), (x1, b, WIN_Z1), (x1, a, WIN_Z1)]
+            quad(g, pts if side > 0 else pts[::-1], mat=1)
+            t = 0.032
+            bar(side, a, b, z0, z0 + t)                    # frame
+            bar(side, a, b, WIN_Z1 - t, WIN_Z1)
+            bar(side, a, a + t, z0, WIN_Z1)
+            bar(side, b - t, b, z0, WIN_Z1)
+            n_split = 2 if (b0 - a0) > 1.6 else 1           # wide window over the wheel = 2 sashes
+            for j in range(1, n_split + 1):                 # sliding-sash stiles
+                m = a + (b - a) * j / (n_split + 1) if n_split > 1 else (a + b) / 2
+                bar(side, m - 0.014, m + 0.014, z0, WIN_Z1)
+            bar(side, a, b, WIN_Z1 - 0.30, WIN_Z1 - 0.275)  # top fixed-pane rail
+            if not (side < 0 and k == 0):
+                # three horizontal guard bars across the lower half (as on the real bus)
+                for zz in (z0 + 0.13, z0 + 0.25, z0 + 0.37):
+                    xg = side * (xs(zz) + 0.022)
+                    cyl(f, (xg, (a + b) / 2, zz), "y", 0.009, (b - a) - 0.04, segs=8)
+    # door glass (one tall dark pane) + frame
+    a, b = Y_FRONT + DOOR[0] + 0.05, Y_FRONT + DOOR[1] - 0.05
+    xg = xs(2.4) - 0.03
+    quad(g, [(xg, a, 1.90), (xg, b, 1.90), (xg, b, WIN_Z1 - 0.03), (xg, a, WIN_Z1 - 0.03)], mat=1)
+    for ya, yb in ((a, a + 0.035), (b - 0.035, b)):
+        bar(1, ya, yb, 1.90, WIN_Z1 - 0.03)
+    bar(1, a, b, 1.90, 1.935)
+    # wide windscreen following the raked, rounded front (no centre post)
+    za, zb = SCREEN_Z
+    xm = HW - 0.075
+    cols = [-xm + 2 * xm * i / 32 for i in range(33)]
+    for i in range(32):
+        xa, xb = cols[i], cols[i + 1]
+        pa = [(xa, surf_y(xa, za) + 0.03, za), (xb, surf_y(xb, za) + 0.03, za),
+              (xb, surf_y(xb, zb) + 0.03, zb), (xa, surf_y(xa, zb) + 0.03, zb)]
+        quad(g, pa, mat=0)
+    # destination board cover glass (flush with the board, flat part of the front only)
+    quad(g, [(-0.95, front_y(2.95) - 0.006, 2.95), (0.95, front_y(2.95) - 0.006, 2.95),
+             (0.95, front_y(3.20) - 0.006, 3.20), (-0.95, front_y(3.20) - 0.006, 3.20)], mat=0)
     # rear window
     quad(g, [(HW - 0.36, Y_REAR - 0.03, 2.20), (HW - 0.36, Y_REAR - 0.03, 3.0),
-             (-HW + 0.36, Y_REAR - 0.03, 3.0), (-HW + 0.36, Y_REAR - 0.03, 2.20)])
+             (-HW + 0.36, Y_REAR - 0.03, 3.0), (-HW + 0.36, Y_REAR - 0.03, 2.20)], mat=1)
     # every pane must face OUTWARD (the SCS glass shader and the preview both depend on it)
     mid = Vector((0.0, (Y_FRONT + Y_REAR) / 2, 0.0))
     for fc in g.faces:
@@ -427,14 +489,14 @@ def build_glazing(c, M):
         ref = Vector((mid.x, mid.y, cen.z))
         if fc.normal.dot(cen - ref) < 0:
             fc.normal_flip()
-    glass = to_obj("bus_glass", g, c, [M["glass"]])
-    frames = to_obj("bus_window_frames", f, c, [M["alu"]], smooth_angle=30)
+    glass = to_obj("bus_glass", g, c, [M["glass"], M["glass_side"]])
+    frames = to_obj("bus_window_frames", f, c, [M["frame"]], smooth_angle=30)
 
     # Gujarati route board standing behind the windscreen (door side)
     r = bmesh.new()
     uvl = r.loops.layers.uv.verify()
-    yb = front_y(1.80) + 0.12
-    fce = quad(r, [(0.30, yb, 1.66), (1.02, yb, 1.66), (1.02, yb + 0.02, 1.84), (0.30, yb + 0.02, 1.84)])
+    yb = front_y(1.80) + 0.16
+    fce = quad(r, [(0.22, yb, 1.64), (0.94, yb, 1.64), (0.94, yb + 0.02, 1.82), (0.22, yb + 0.02, 1.82)])
     u0, v0, u1, v1 = R_ROUTE
     for lp, uvp in zip(fce.loops, [(u0, v0), (u1, v0), (u1, v1), (u0, v1)]):
         lp[uvl].uv = uvp   # viewer in front sees +X on the right -> text reads correctly
@@ -446,51 +508,94 @@ def build_glazing(c, M):
 def build_front(c, M):
     ch = bmesh.new()   # chrome
     lm = bmesh.new()   # lamp lenses (0 clear, 1 amber, 2 red)
-    rb = bmesh.new()   # rubber/black plastic
-    zl = 1.03
+    rb = bmesh.new()   # black gloss plastic (pods, wipers)
+    # teardrop headlamp pods: black gloss shells following the rounded front
     for side in (-1, 1):
-        for xc in (0.76, 1.02):
+        outline = POD if side > 0 else [(-x, z) for x, z in POD][::-1]
+        front = [rb.verts.new((x, surf_y(x, z) - 0.018, z)) for x, z in outline]
+        back = [rb.verts.new((x, surf_y(x, z) + 0.01, z)) for x, z in outline]
+        rb.faces.new(front[::-1] if side > 0 else front)
+        n = len(outline)
+        for i in range(n):
+            j = (i + 1) % n
+            q = (front[i], front[j], back[j], back[i])
+            rb.faces.new(q if side > 0 else q[::-1])
+        # one big round headlamp (outer) + one small lamp (inner, higher), as on the Viking
+        for xc, zc, r in ((1.00, 0.97, 0.095), (0.77, 1.07, 0.042)):
             x = side * xc
-            y = front_y(zl)
-            cyl(ch, (x, y - 0.01, zl), "y", 0.125, 0.04, segs=32)            # bezel
-            cyl(ch, (x, y - 0.025, zl), "y", 0.10, 0.02, segs=32, r2=0.06)    # reflector
-            cyl(lm, (x, y - 0.045, zl), "y", 0.104, 0.03, segs=32, r2=0.096)  # lens
-        # indicator wrapping the corner
-        box(lm, (side * 1.14 - 0.06, front_y(zl) - 0.03, zl - 0.07), (side * 1.14 + 0.06, front_y(zl) + 0.02, zl + 0.07),
-            mat=1, bevel=0.015)
-        # fog lamp in bumper
-        cyl(ch, (side * 0.92, Y_FRONT - 0.115, 0.54), "y", 0.07, 0.03, segs=24)
-        cyl(lm, (side * 0.92, Y_FRONT - 0.13, 0.54), "y", 0.058, 0.02, segs=24)
-    # grille: chrome surround + slats
-    yg = front_y(1.05) - 0.01
-    for z in (0.88, 1.22):
-        box(ch, (-0.30, yg - 0.03, z - 0.018), (0.30, yg + 0.01, z + 0.018), bevel=0.008)
-    for x in (-0.30, 0.30):
-        box(ch, (x - 0.018, yg - 0.03, 0.88), (x + 0.018, yg + 0.01, 1.22), bevel=0.008)
-    for i in range(5):
-        z = 0.93 + i * 0.065
-        box(ch, (-0.27, yg - 0.02, z - 0.012), (0.27, yg + 0.01, z + 0.012), bevel=0.005)
-    # badge bar (leave the real emblem to the modder)
-    box(ch, (-0.20, front_y(1.30) - 0.02, 1.28), (0.20, front_y(1.30) + 0.005, 1.31), bevel=0.006)
-    # bumper with wrap-around ends + plate holder + tow hooks
-    box(rb, (-HW - 0.02, Y_FRONT - 0.14, 0.34), (HW + 0.02, Y_FRONT + 0.16, 0.74), bevel=0.05, seg=3)
-    box(rb, (-HW - 0.02, Y_FRONT - 0.155, 0.43), (HW + 0.02, Y_FRONT - 0.13, 0.47))
-    box(rb, (-0.27, Y_FRONT - 0.17, 0.55), (0.27, Y_FRONT - 0.14, 0.69), bevel=0.01)
+            y = surf_y(x, zc) - 0.018
+            cyl(ch, (x, y - 0.006, zc), "y", r + 0.012, 0.012, segs=32)        # chrome ring
+            cyl(ch, (x, y + 0.004, zc), "y", r * 0.95, 0.012, segs=32, r2=r * 0.5)  # reflector
+            cyl(lm, (x, y - 0.012, zc), "y", r, 0.018, segs=32, r2=r * 0.93)    # clear lens
+        # fog lamp pair + amber indicator in the bumper
+        for xc in (0.80, 0.92):
+            x = side * xc
+            cyl(ch, (x, Y_FRONT - 0.085, 0.535), "y", 0.04, 0.012, segs=24)
+            cyl(lm, (x, Y_FRONT - 0.093, 0.535), "y", 0.032, 0.012, segs=24)
+        x = side * 1.10
+        box(lm, (x - 0.045, surf_y(x, 0.53) - 0.10, 0.51), (x + 0.045, surf_y(x, 0.53) - 0.07, 0.56), mat=1,
+            bevel=0.008)
+    # round centre badge (plain disc: add the maker's emblem yourself)
+    yb = front_y(0.99) - 0.012
+    cyl(ch, (0, yb, 0.99), "y", 0.075, 0.016, segs=40)
+    cyl(rb, (0, yb - 0.009, 0.99), "y", 0.058, 0.004, segs=40)
+    # wipers parked low on the screen, pivots at the outer corners, rising toward the centre
     for side in (-1, 1):
-        box(ch, (side * 0.55 - 0.04, Y_FRONT - 0.24, 0.36), (side * 0.55 + 0.04, Y_FRONT - 0.12, 0.40))
-    # wipers parked at the screen base
-    for xp in (-0.95, 0.10):
-        ang = math.radians(8)
-        L = 0.85
-        y0 = front_y(1.66) + 0.0
-        x1, z1 = xp + L * math.cos(ang), 1.66 + L * math.sin(ang)
-        box(rb, (xp, y0 - 0.025, 1.645), (x1, y0 - 0.01, 1.665))
-        box(rb, (xp + 0.05, y0 - 0.035, 1.67), (x1, y0 - 0.02, 1.69))
-        cyl(rb, (xp, y0 - 0.02, 1.655), "y", 0.025, 0.04, segs=12)
+        xp, zp = side * 0.92, SCREEN_Z[0] + 0.08
+        ang = math.radians(22)
+        L = 0.92
+        xe, ze = xp - side * L * math.cos(ang), zp + L * math.sin(ang)
+        steps = 6
+        for k in range(steps):
+            t0, t1 = k / steps, (k + 1) / steps
+            xa, za = xp + (xe - xp) * t0, zp + (ze - zp) * t0
+            xb, zb = xp + (xe - xp) * t1, zp + (ze - zp) * t1
+            ya, ybb = surf_y(xa, za) - 0.02, surf_y(xb, zb) - 0.02
+            box(rb, (min(xa, xb), min(ya, ybb) - 0.012, min(za, zb) - 0.009),
+                (max(xa, xb), max(ya, ybb), max(za, zb) + 0.009))
+        cyl(rb, (xp, surf_y(xp, zp) - 0.02, zp), "y", 0.03, 0.04, segs=12)
     chrome = to_obj("bus_front_chrome", ch, c, [M["chrome"]], smooth_angle=40)
     lamps = to_obj("bus_lamps_front", lm, c, [M["lens"], M["amber"], M["red"]], smooth_angle=40)
-    black = to_obj("bus_front_trim", rb, c, [M["plastic"]], smooth_angle=35)
+    black = to_obj("bus_front_trim", rb, c, [M["gloss_black"]], smooth_angle=35)
+    build_bumper(c, M)
     return chrome, lamps, black
+
+
+def build_bumper(c, M):
+    """Body-coloured moulded bumper (as on the real bus), UV-mapped to the front livery so
+    the plate, fog-lamp recesses and white lip line up with the 3D lamps."""
+    bm = bmesh.new()
+    za, zb = 0.36, 0.70
+    n = 28
+    xm = HW - 0.005
+    cols = [-xm + 2 * xm * i / n for i in range(n + 1)]
+    ring_lo, ring_hi = [], []
+    for x in cols:
+        ring_lo.append((x, surf_y(x, za) - 0.075, za))
+        ring_hi.append((x, surf_y(x, zb) - 0.045, zb))
+    F = [bm.verts.new(p) for p in ring_lo]
+    T = [bm.verts.new(p) for p in ring_hi]
+    Fb = [bm.verts.new((x, y + 0.12, z)) for x, y, z in ring_lo]
+    Tb = [bm.verts.new((x, y + 0.10, z)) for x, y, z in ring_hi]
+    faces = set()
+    for i in range(n):
+        faces.add(bm.faces.new((F[i], F[i + 1], T[i + 1], T[i])))   # face
+        bm.faces.new((T[i], T[i + 1], Tb[i + 1], Tb[i]))            # top
+        bm.faces.new((Fb[i], Fb[i + 1], F[i + 1], F[i]))            # underside
+    cen = Vector((0.0, Y_FRONT + 0.5, 0.53))
+    for f_ in bm.faces:                                             # normals face outward
+        if f_.normal.dot(f_.calc_center_median() - cen) < 0:
+            f_.normal_flip()
+    uv = bm.loops.layers.uv.verify()
+    u0, v0, u1, v1 = R_FRONT
+    for f_ in bm.faces:
+        is_face = f_ in faces
+        for lp in f_.loops:
+            p = lp.vert.co
+            s_ = min(max((p.x + HW) / BODY_W, 0), 1)
+            t_ = (p.z - Z0) / (Z1 - Z0) if is_face else (1.50 - Z0) / (Z1 - Z0)   # plain blue patch
+            lp[uv].uv = (u0 + s_ * (u1 - u0), v0 + t_ * (v1 - v0))
+    to_obj("bus_front_bumper", bm, c, [M["paint"]], smooth_angle=40)
 
 
 def build_rear(c, M):
@@ -547,16 +652,17 @@ def build_body_trim(c, M):
             xa, xb = sorted((side * (HW - 0.005), side * (HW + 0.02)))
             box(lm, (xa, Y_FRONT + m - 0.06, 0.57), (xb, Y_FRONT + m + 0.06, 0.62), mat=1, bevel=0.006)
     # door step under the door (left side)
-    box(rb, (HW - 0.45, Y_FRONT + 0.30, 0.27), (HW + 0.01, Y_FRONT + 1.15, 0.35), bevel=0.01)
+    box(rb, (HW - 0.45, Y_FRONT + DOOR[0], 0.27), (HW + 0.01, Y_FRONT + DOOR[1], 0.35), bevel=0.01)
     # door grab rails visible through the glass
-    for yy in (0.36, 1.09):
+    for yy in (DOOR[0] + 0.10, DOOR[1] - 0.10):
         cyl(ch, (HW - 0.12, Y_FRONT + yy, 2.0), "z", 0.016, 1.3, segs=12)
     # roof hatches + front roof marker lamps
     for yy in (Y_FRONT + 3.3, Y_REAR - 3.3):
         box(rb, (-0.38, yy - 0.38, Z1 + CROWN - 0.02), (0.38, yy + 0.38, Z1 + CROWN + 0.07), bevel=0.03, seg=3)
         box(rb, (-0.30, yy - 0.30, Z1 + CROWN + 0.07), (0.30, yy + 0.30, Z1 + CROWN + 0.13), bevel=0.03, seg=3)
     for x in (-0.9, -0.3, 0.3, 0.9):
-        box(lm, (x - 0.06, front_y(Z1) - 0.01, Z1 - 0.06), (x + 0.06, front_y(Z1) + 0.06, Z1 - 0.01), mat=1, bevel=0.01)
+        yd = front_y(3.27) + 0.03
+        box(lm, (x - 0.05, yd - 0.01, 3.235), (x + 0.05, yd + 0.04, 3.275), mat=1, bevel=0.008)
     to_obj("bus_body_trim", rb, c, [M["rubber"]], smooth_angle=35)
     to_obj("bus_body_chrome", ch, c, [M["chrome"]], smooth_angle=40)
     to_obj("bus_marker_lamps", lm, c, [M["lens"], M["amber"], M["red"]], smooth_angle=40)
@@ -614,29 +720,33 @@ def build_interior(c, M):
             v.co.y += (v.co.z - (FLOOR_Z + 0.5)) * 0.18
         box(bm, (xc - 0.03, yc - 0.05, FLOOR_Z), (xc + 0.03, yc + 0.05, FLOOR_Z + 0.40), mat=3)
 
-    # 55 seats = 10 rows of 3+2 + a back row of 5 (GSRTC 55-seater layout).
-    # 3-seat benches on the right (driver side, -X), 2-seat on the door side (+X), aisle between.
+    # 55 seats: 3-seat benches on the right (driver side, -X), 10 rows; 2-seat on the door side (+X),
+    # one row ahead of the door and 9 behind it; plus a back row of 5. Aisle between.
     SW = 0.39
     right = [-inner + SW / 2 + k * SW for k in range(3)]
     left = [inner - SW / 2 - k * SW for k in range(2)]
-    y_first, y_last, n_rows = Y_FRONT + 2.0, Y_REAR - 1.35, 10
-    pitch = (y_last - y_first) / (n_rows - 1)
+    y_first, y_last = Y_FRONT + 1.95, Y_REAR - 1.35
+    r_pitch = (y_last - y_first) / 9
+    l_rows = [y_first] + [Y_FRONT + DOOR[1] + 0.30 + i * (y_last - (Y_FRONT + DOOR[1] + 0.30)) / 8 for i in range(9)]
     seats = 0
-    for r in range(n_rows):
-        y = y_first + r * pitch
-        for x in right + left:
+    for r in range(10):
+        for x in right:
+            seat(x, y_first + r * r_pitch, SW)
+            seats += 1
+    for y in l_rows:
+        for x in left:
             seat(x, y, SW)
             seats += 1
     back_w = 2 * inner / 5
     for k in range(5):
         seat(-inner + back_w / 2 + k * back_w, Y_REAR - 0.55, back_w)
         seats += 1
-    rows = f"{n_rows} x (3+2) + 5 = {seats} seats, pitch {pitch:.2f} m"
+    rows = f"10 x 3 + 10 x 2 + 5 = {seats} seats (door at {DOOR[0]:.2f}-{DOOR[1]:.2f} m)"
     # driver (right-hand drive) + steering + dashboard + engine hood
     seat(-HW + 0.62, Y_FRONT + 1.05)
     torus(bm, (-HW + 0.62, Y_FRONT + 0.62, FLOOR_Z + 0.85), 0.21, 0.018, mat=3, tilt=math.radians(-35))
     box(bm, (-HW + 0.61, Y_FRONT + 0.60, FLOOR_Z + 0.42), (-HW + 0.63, Y_FRONT + 0.70, FLOOR_Z + 0.85), mat=3)
-    box(bm, (-HW + 0.12, Y_FRONT + RAKE + 0.12, FLOOR_Z), (HW - 0.12, Y_FRONT + 0.55, FLOOR_Z + 0.42), mat=3,
+    box(bm, (-HW + 0.32, Y_FRONT + RAKE + 0.27, FLOOR_Z), (HW - 0.32, Y_FRONT + 0.70, FLOOR_Z + 0.42), mat=3,
         bevel=0.04)
     box(bm, (-0.25, Y_FRONT + 0.5, FLOOR_Z), (0.25, Y_FRONT + 1.6, FLOOR_Z + 0.45), mat=3, bevel=0.08, seg=3)
     # stanchion poles and luggage rack rails
@@ -806,6 +916,7 @@ def setup_world_and_render(c, samples, res, device="auto"):
 
 VIEWS = {
     "front34": ((8.6, -18.8, 2.3), (0.2, -5.2, 1.65), 42),
+    "photo":   ((6.4, -15.6, 1.50), (1.0, -4.4, 1.60), 30),      # matches the reference photo
     "low":     ((5.2, -14.6, 0.9), (0.0, -6.0, 1.9), 30),
     "side":    ((-17.5, -2.8, 1.9), (0, -2.8, 1.75), 42),
     "rear34":  ((-8.0, 12.5, 2.6), (0, -1.5, 1.6), 40),
@@ -840,6 +951,9 @@ def main():
         "interior": material("interior_panel", (0.16, 0.16, 0.155), rough=0.85),
         "rubber": material("rubber_seal", (0.012, 0.012, 0.013), rough=0.65),
         "glass": thin_glass("bus_glass"),
+        "glass_side": thin_glass("bus_glass_side", tint=(0.20, 0.23, 0.25), rough=0.015),
+        "frame": material("window_frame_black", (0.012, 0.012, 0.014), rough=0.35),
+        "gloss_black": material("gloss_black", (0.008, 0.008, 0.009), rough=0.12, coat=0.6),
         "alu": material("aluminium", (0.78, 0.79, 0.80), rough=0.28, metal=1.0),
         "chrome": material("chrome", (0.92, 0.92, 0.93), rough=0.06, metal=1.0),
         "lens": material("lamp_lens", (0.95, 0.95, 0.95), rough=0.02, trans=1.0, ior=1.49),
@@ -851,7 +965,7 @@ def main():
         "cloth": material("headrest_cloth", (0.92, 0.92, 0.88), rough=0.95, sheen=0.4),
         "floor": material("floor_vinyl", (0.18, 0.17, 0.15), rough=0.8),
         "tyre": material("tyre_rubber", (0.018, 0.018, 0.018), rough=0.82),
-        "steel": material("wheel_steel", (0.60, 0.60, 0.58), rough=0.35, metal=0.9),
+        "steel": material("wheel_steel", (0.10, 0.10, 0.105), rough=0.45, metal=0.6),
         "ground": ground_material(),
     }
     exp = coll("bus_export")

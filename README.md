@@ -44,11 +44,25 @@ Run it again whenever you edit a livery PNG.
 ## Which Blender to install (important)
 
 Use **Blender 4.5 LTS**. The official SCS Blender Tools 2.4.1 only support Blender 3.2-3.6. The community update
-"SCS Blender Tools 2.4.1 (v9) (unofficial update)" on the SCS forum supports newer Blender, and modders report it
-works in 4.5 LTS but not in 5.2. `build_bus_body.py` is tested headless on Blender 4.5 LTS and 5.3.
+unofficial SCS Blender Tools by Michaleczeq support newer Blender. For **Blender 4.5 use Update (v7)**
+(github.com/Michaleczeq/BlenderTools/releases/v2.4.1.7); v8 and v9 are for Blender 5.0+. `build_bus_body.py` is tested headless on Blender 4.5 LTS and 5.3.
 Keep the render engine on EEVEE in `bus_body.blend`: the tools' maintainer reports that Cycles in the same file
 causes errors in the add-on. The script's `--render` option runs Cycles separately, so it is safe.
 New to Blender? Follow the beginner guide linked in `START_HERE.md`.
+
+## v7 changes: matched to the reference photo
+
+| Area | Now (as on the real bus) | Before |
+|---|---|---|
+| Windscreen | One wide pane wrapping into rounded front corners, in one black frame with the destination board | Split screen with a centre post, square corners |
+| Front | Teardrop black pods (one big + one small round lamp each), round centre badge, ASHOK LEYLAND lettering, air slot, black lower band | Twin chrome headlamps, chrome grille |
+| Bumper | Body-coloured blue, yellow plate, twin fog lamps + amber indicator each side, light lip | Big black bumper |
+| Door | Behind the front wheel (2.80-3.62 m from the front); one wide window over the wheel, then 7 windows | At the very front |
+| Windows | Black frames, sliding sashes, three horizontal guard bars, dark tint | Aluminium frames, light tint |
+| Side livery | Straight orange line, white sweep rising to a crest behind the door, navy swoosh, white lower rear with 5 luggage lockers, GSRTC under the first window | Long white/orange wave from front to rear, rivet panels, tape |
+| Seats | Still 55: 3-seat benches on the right; on the door side 1 row ahead of the door and 9 behind it | 3+2 rows straight through the door area |
+
+New camera: `--view photo` renders from the same angle as the reference photo.
 
 ## v6 changes (review of v5)
 
