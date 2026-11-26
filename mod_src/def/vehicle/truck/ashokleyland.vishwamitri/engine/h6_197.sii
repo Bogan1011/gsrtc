@@ -1,0 +1,53 @@
+SiiNunit
+{
+// Ashok Leyland H-series 6-cylinder CRS, iGen6 BS6 (Viking chassis, as in GSRTC's 55-seaters).
+// Published figures: 5660 cc, 147 kW (197 hp) @ 2400 rpm, 700 Nm @ 1200-1900 rpm.
+// The curve below reproduces them: flat 700 Nm from 1200 to 1900 rpm, then falling so
+// power stays ~146-147 kW from 2100 to the 2400 rpm rated speed.
+accessory_engine_data : h6_197.ashokleyland.vishwamitri.engine
+{
+	name: "Ashok Leyland H6 iGen6 BS6"
+	price: 12000
+	unlock: 0
+	// @@DONOR_LINES:engine:icon@@
+
+	info[]: "197 @@hp@@ (147@@kw@@)"
+	info[]: "516 @@lb_ft@@ (700 @@nm@@)"
+	info[]: "1@@dg@@200-1@@dg@@900 @@rpm@@"
+
+	type: diesel
+	volume: 5.66
+	torque: 700
+
+	// relative to "torque", engine rpm -> fraction
+	torque_curve[]: (300, 0)
+	torque_curve[]: (500, 0.45)
+	torque_curve[]: (800, 0.70)
+	torque_curve[]: (1000, 0.86)
+	torque_curve[]: (1200, 1)
+	torque_curve[]: (1900, 1)
+	torque_curve[]: (2100, 0.95)
+	torque_curve[]: (2200, 0.91)
+	torque_curve[]: (2400, 0.836)
+	torque_curve[]: (2600, 0)
+
+	rpm_idle: 600
+	rpm_limit: 2400
+	rpm_limit_neutral: 2200
+	rpm_range_low_gear: (900, 1500)
+	rpm_range_high_gear: (1200, 1900)
+	rpm_range_power: (1900, 2400)
+	rpm_range_engine_brake: (1500, 2400)
+
+	engine_brake: 0.6
+	engine_brake_downshift: true
+	engine_brake_positions: 1
+
+	consumption_coef: 0.9
+	sound_location_engine: back
+	sound_location_exhaust: back
+
+	// Engine sound bank is borrowed from the donor truck by tools/pull_vanilla.py
+	// @@DONOR_LINES:engine:sounds@@
+}
+}

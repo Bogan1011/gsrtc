@@ -1,0 +1,7 @@
+[orange]GSRTC Vishwamitri Deluxe Express[normal]
+Drivable Ashok Leyland 12 m intercity bus in GSRTC livery.
+
+Engine: 197 hp (147 kW), 700 Nm, 6-speed manual
+Find it at the modded vehicle dealer (brand: Ashok Leyland).
+
+Work in progress - v0.1

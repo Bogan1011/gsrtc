@@ -1,0 +1,44 @@
+SiiNunit
+{
+// Ashok Leyland Viking 4x2, 5639 mm wheelbase, 11187 mm overall, GVW 16 200 kg.
+// Front track 1963 mm, rear track 1816 mm, 295/80 R22.5 tyres, air brakes.
+// The whole bus body lives in the chassis model (part "chassis"); the cabin model only
+// holds the driver area (see cabin/).
+accessory_chassis_data : bus_4x2.ashokleyland.vishwamitri.chassis
+{
+	name: "4x2 Bus 11m (5639 wb)"
+	price: 30000
+	unlock: 0
+	// @@DONOR_LINES:chassis:icon@@
+
+	model: "/vehicle/truck/ashokleyland_vishwamitri/bus.pmd"
+	variant: chassis_4x2
+	collision: "/vehicle/truck/ashokleyland_vishwamitri/bus.pmc"
+
+	// Viking fuel tank options 185 / 239 / 350 L; DEF tank 24 L
+	tank_size: 239
+	adblue_tank_size: 24
+	passenger_capacity: 55
+
+	// axle 0 = front (steering), axle 1 = rear (driven)
+	// kerb mass is not published for the GSRTC body; ~12 t total is an estimate
+	// (front engine + 2.27 m front overhang, long 3.28 m rear overhang)
+	kerb_weight[]: 4400
+	kerb_weight[]: 7600
+	powered_axle[]: false
+	powered_axle[]: true
+	steerable_axle[]: true
+	steerable_axle[]: false
+	liftable_axle[]: false
+	liftable_axle[]: false
+
+	max_steering_angle: 45
+	suspension_class: heavy
+	// Buses have no fifth wheel; keep trailer mass low so physics stays sane if one gets attached
+	trailer_mass: 7000
+
+	// Air brake / reverse beeper etc. borrowed from donor
+	// @@DONOR_LINES:chassis:sounds@@
+	// @@DONOR_LINES:chassis:shadow_texture@@
+}
+}

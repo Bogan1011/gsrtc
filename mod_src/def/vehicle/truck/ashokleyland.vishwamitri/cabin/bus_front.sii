@@ -1,0 +1,24 @@
+SiiNunit
+{
+accessory_cabin_data : bus_front.ashokleyland.vishwamitri.cabin
+{
+	name: "Vishwamitri Deluxe body"
+	price: 15000
+	unlock: 0
+	// @@DONOR_LINES:cabin:icon@@
+
+	// Same model file as the chassis, different variant (standard SCS practice)
+	model: "/vehicle/truck/ashokleyland_vishwamitri/bus.pmd"
+	variant: cabin_std
+	// For a right-hand-drive (Indian-style) version, add a "cabin_std_uk" variant
+	// in Blender and uncomment:
+	// variant_uk: cabin_std_uk
+	look: default
+
+	// Bus body is rigid: no separate cab tilting on air bags
+	suspension: false
+
+	// Horn / aero noise borrowed from donor
+	// @@DONOR_LINES:cabin:sounds@@
+}
+}

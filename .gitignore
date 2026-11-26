@@ -1,0 +1,19 @@
+# Rebuilt by tools/make_tga.py (48-64 MB each)
+*.tga
+
+# Build outputs
+dist/
+*.scs
+__pycache__/
+*.pyc
+
+# Blender backups
+*.blend1
+
+# Conversion / export intermediates
+*.pim
+*.pit
+*.pic
+*.pip
+*.pis
+*.pia
